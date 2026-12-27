@@ -229,6 +229,7 @@ Result __wrap_GSPGPU_RegisterInterruptRelayQueue(Handle eventHandle, u32 flags, 
 /* ReceiveCaptureBufferInfo(0x0041,1,0): the stock keyboard reads the capture-buffer info that the caller sent with
  * SendCaptureBufferInfo right after the WAKEUP parameter (Azahar log: the only APT call the stock applet makes that we
  * did not). (UKBD_RECV_CAPINFO) */
+#ifdef UKBD_RECV_CAPINFO
 static Result apt_receive_capture_buffer_info(void *buf, u32 size, u32 *got) {
     u32 cmd[16];
     u32 *sb = getThreadStaticBuffers();
@@ -243,6 +244,7 @@ static Result apt_receive_capture_buffer_info(void *buf, u32 size, u32 *got) {
     if (R_SUCCEEDED(r) && got) *got = cmd[2];
     return r;
 }
+#endif
 /* the bit of our own kind of applet in the transition lock (NS: application, library, system, system library) */
 static void apt_unlock(APT_AppletAttr attr) { if ((attr & 7) < 4) APT_UnlockTransition(0x10u << (attr & 7)); }
 /* NS answers 0xE0A0CC08 while another transition holds the lock: ask again until it agrees, as the stock applet does */
@@ -293,8 +295,6 @@ static float text_cb(float x, float y, float cw, float ch, const u16 *s, size_t 
         while (j < n && j - i < 60 && font_for(s[j]) == f && s[j] != '\n') j++;
         if (j < n && j > i && s[j - 1] >= 0xD800 && s[j - 1] <= 0xDBFF && s[j] >= 0xDC00 && s[j] <= 0xDFFF) j++;
         if (j == i) { i++; continue; }
-        char run[256];
-        u16_to_u8(s + i, j - i, run, sizeof run);
         FINF_s *fi = f == F_SYS ? fontGetInfo(NULL) : xf_info(f - 1);
         float sx = cw / (fi->width ? fi->width : 25), sy = ch / (fi->height ? fi->height : 30);
         if (f != F_SYS) {
@@ -304,13 +304,30 @@ static float text_cb(float x, float y, float cw, float ch, const u16 *s, size_t 
             i = j;
             continue;
         }
+        if (measure) {
+            for (size_t k = i; k < j; ) {
+                u32 cp = s[k];
+                if (cp >= 0xD800 && cp <= 0xDBFF && k + 1 < j && s[k + 1] >= 0xDC00 && s[k + 1] <= 0xDFFF) {
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (s[k + 1] - 0xDC00);
+                    k += 2;
+                } else {
+                    if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFD;
+                    k++;
+                }
+                x += fontGetCharWidthInfo(NULL, fontGlyphIndexFromCodePoint(NULL, cp))->charWidth * sx;
+            }
+            i = j;
+            continue;
+        }
+        char run[256];
+        u16_to_u8(s + i, j - i, run, sizeof run);
         C2D_Text t;
         C2D_TextFontParse(&t, NULL, tbuf, run);
         float w;
         /* citro2d multiplies every scale by 30 / cell height and puts the cell's top at y */
         float k = fi->tglp->cellHeight ? fi->tglp->cellHeight / 30.0f : 1.0f;
         C2D_TextGetDimensions(&t, sx * k, sy * k, &w, NULL);
-        if (!measure) C2D_DrawText(&t, C2D_WithColor, x, y + (fi->ascent - fi->tglp->baselinePos) * sy, 0.5f, sx * k, sy * k, col);
+        C2D_DrawText(&t, C2D_WithColor, x, y + (fi->ascent - fi->tglp->baselinePos) * sy, 0.5f, sx * k, sy * k, col);
         x += w;
         i = j;
     }
@@ -363,8 +380,8 @@ static void open_messages(void) {
     struct dirent *e;
     while ((e = readdir(d))) {
         if (e->d_name[0] == '.') continue;
-        if (!first[0]) snprintf(first, sizeof first, "%s", e->d_name);
-        if (lang < 12 && strstr(e->d_name, KEY[lang]) && !pick[0]) snprintf(pick, sizeof pick, "%s", e->d_name);
+        if (!first[0]) snprintf(first, sizeof first, "%.63s", e->d_name);
+        if (lang < 12 && strstr(e->d_name, KEY[lang]) && !pick[0]) snprintf(pick, sizeof pick, "%.63s", e->d_name);
     }
     closedir(d);
     phone_tab_name = lang == CFG_LANGUAGE_FR ? "Tél." : lang == CFG_LANGUAGE_ES ? "Móvil" : lang == CFG_LANGUAGE_PT ? "Tel. Cel." : "Phone";
@@ -388,9 +405,9 @@ typedef struct {
 #define KO_N "1234567890-ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔㅁㄴㅇㄹㅎㅗㅓㅏㅣ:'`ㅋㅌㅊㅍㅠㅜㅡ,./=@"
 #define KO_C "1234567890-ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖㅁㄴㅇㄹㅎㅗㅓㅏㅣ:'`ㅋㅌㅊㅍㅠㅜㅡ,./=@"
 #define KO_S "!@#$%^&*()_ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖㅁㄴㅇㄹㅎㅗㅓㅏㅣ;\"~ㅋㅌㅊㅍㅠㅜㅡ<>?+|"
-#define RU_N "1234567890-йцукенгшщзфывапролджэёячсмитьбю.="
-#define RU_C "1234567890-ЙЦУКЕНГШЩЗФЫВАПРОЛДЖЭЁЯЧСМИТЬБЮ.="
-#define RU_S "!\"№;%:?*()_ЙЦУКЕНГШЩЗФЫВАПРОЛДЖЭЁЯЧСМИТЬБЮ,+"
+#define RU_N "1234567890ёйцукенгшщзфывапролджхъячсмитьбюэ,."
+#define RU_C "1234567890ЁЙЦУКЕНГШЩЗФЫВАПРОЛДЖХЪЯЧСМИТЬБЮЭ,."
+#define RU_S "!\"№;%:?*()ЁЙЦУКЕНГШЩЗФЫВАПРОЛДЖХЪЯЧСМИТЬБЮЭ-+"
 #define ZY_N "ㄅㄉˇˋㄓˊ˙ㄚㄞㄢㄦㄆㄊㄍㄐㄔㄗㄧㄛㄟㄣㄇㄋㄎㄑㄕㄘㄨㄜㄠㄤ'`ㄈㄌㄏㄒㄖㄙㄩㄝㄡㄥ=@"
 #define CJ_N "1234567890-手田水口廿卜山戈人心日尸木火土竹十大中:'`重難金女月弓一,./=@"
 
@@ -407,7 +424,7 @@ static const IMDef IMS[IM_COUNT] = {
     [IM_ZH_PY] = {"zh_py", "拼音", KT_QWERTY, NOEXT, IME_ZH_PINYIN, {EN_N, EN_C, EN_S}, NULL, {0}},
     [IM_ZH_ZY] = {"zh_zy", "注音", KT_QWERTY, NOEXT, IME_ZH_ZHUYIN, {ZY_N, ZY_N, EN_S}, NULL, {0}},
     [IM_ZH_CJ] = {"zh_cj", "倉頡", KT_QWERTY, NOEXT, IME_ZH_CANGJIE, {CJ_N, CJ_N, EN_S}, EN_N, {0}},
-    [IM_RU] = {"ru", "Рус", KT_QWERTY, IME_LATIN, IME_LATIN, {RU_N, RU_C, RU_S}, NULL, {"qwerty_keytop_ru", "qwerty_keytop_ru_c", 0}},
+    [IM_RU] = {"ru", "Рус", KT_QWERTY, IME_LATIN, IME_LATIN, {RU_N, RU_C, RU_S}, NULL, {"qwerty_keytop_ru", "qwerty_keytop_ru_c", "qwerty_keytop_ru_s"}},
     [IM_EU] = {"eu", "Àé", KT_QWERTY, IME_LATIN, IME_LATIN_DEADKEY, {EN_N, EN_C, EN_S}, NULL, {"qwerty_keytop", "qwerty_keytop_c", "qwerty_keytop_s"}},
 };
 static ime_mode im_engine(int i) { return ext_ok() ? IMS[i].ime_ext : IMS[i].ime; }
@@ -497,9 +514,10 @@ static int font_for(u16 c) {
 }
 /* A syllable the console's font lacks (it has the 2350 of KS X 1001): the stock keyboard writes it as the part it can show and
  * the rest as a jamo, 닏 -> 니ㄷ (typing 니다 passes through it). out[] gets 1-4 units. */
+static bool has_glyph(u16 c) { return sys_has(c) || font_for(c) != F_SYS; }
 static size_t syl_split(u16 c, u16 out[4]) {
     out[0] = c;
-    if (c < 0xAC00 || c > 0xD7A3 || font_for(c) != F_SYS || sys_has(c)) return 1;
+    if (c < 0xAC00 || c > 0xD7A3 || has_glyph(c) || !has_glyph(0xAC00)) return 1;
     /* final -> first / second half as finals (ㄺ = ㄹ + ㄱ), and finals / initials as jamo */
     static const u8 T1[28] = {0, 1, 2, 1, 4, 4, 4, 7, 8, 8, 8, 8, 8, 8, 8, 8, 16, 17, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27};
     static const u8 T2[28] = {[3] = 19, [5] = 22, [6] = 27, [9] = 1, [10] = 16, [11] = 17, [12] = 19, [13] = 25, [14] = 26, [15] = 27, [18] = 19};
@@ -509,9 +527,9 @@ static size_t syl_split(u16 c, u16 out[4]) {
                                0x3148, 0x3149, 0x314A, 0x314B, 0x314C, 0x314D, 0x314E};
     int i = c - 0xAC00, l = i / 588, v = i % 588 / 28, t = i % 28;
     u16 lv = c - t;
-    if (T2[t] && sys_has(lv + T1[t])) { out[0] = lv + T1[t]; out[1] = JT[T2[t]]; return 2; }   /* 닑 -> 닐ㄱ */
+    if (T2[t] && has_glyph(lv + T1[t])) { out[0] = lv + T1[t]; out[1] = JT[T2[t]]; return 2; }   /* 닑 -> 닐ㄱ */
     size_t n = 0;
-    if (sys_has(lv)) out[n++] = lv;
+    if (has_glyph(lv)) out[n++] = lv;
     else { out[n++] = JL[l]; out[n++] = 0x314F + v; }
     if (t) out[n++] = JT[T1[t]];
     if (T2[t] && n < 4) out[n++] = JT[T2[t]];
@@ -545,6 +563,9 @@ static ime_cand_list cands;
 static size_t run_len;
 static void flush_ime(void);
 static size_t ncand, cand_first;
+static float cand_w[IME_CAND_MAX];
+static bool cand_multi;
+static void cand_measure(void);
 static u16 dlg_msg[256];
 static size_t dlg_len;
 static int dlg_frames;
@@ -582,6 +603,7 @@ static void flush_ime(void) { imefull_flush(&ime, take_commit); take_commit(); r
 static ime_ctx cand_scratch;   /* copy of the engine for a candidate preview (plain struct, dictionaries are shared) */
 static void refresh_cands(void) {
     ncand = cand_first = 0;
+    cand_multi = false;
     if (!ext_ok() || !ime_candidates || cell_kata()) return;   /* stock: no conversion in katakana */
     /* ime_candidates() also ends a pending romaji / multi-tap.  While a ケータイ multi-tap is pending, the stock
      * keyboard already lists candidates for the reading shown, so ask a copy: the list is the one the engine itself
@@ -591,6 +613,7 @@ static void refresh_cands(void) {
     case UI_CANDS_PREVIEW: cand_scratch = ime; ncand = ime_candidates(&cand_scratch, &cands); break;
     default: break;
     }
+    if (ncand) cand_measure();
 }
 
 /* ---------------- config (sdmc:/3ds/ukbd/config.ini) ---------------- */
@@ -1012,8 +1035,9 @@ static void set_texts(int nb) {
     static const char *pane[3][3] = {{"T_btn_01", 0, 0}, {"T_btn_00", "T_btn_02", 0}, {"T_btn_00", "T_btn_01", "T_btn_02"}};
     static const char *paneB[3][3] = {{"T_btnB_01", 0, 0}, {"T_btnB_00", "T_btnB_02", 0}, {"T_btnB_00", "T_btnB_01", "T_btnB_02"}};
     for (int b = 0; b < nb; b++) {
+        int slot = ui_button_slot(nb, b);
         size_t len = 0;
-        if (st.button_text[b][0]) { while (len < 16 && st.button_text[b][len]) { bt[b][len] = st.button_text[b][len]; len++; } }
+        if (st.button_text[slot][0]) { while (len < 16 && st.button_text[slot][len]) { bt[b][len] = st.button_text[slot][len]; len++; } }
         else {
             const u16 *d = M(defl[nb - 1][b], &n);
             len = n < 32 ? n : 32;
@@ -1067,9 +1091,14 @@ static void cji_layout(Layout *L) {
     L->panes[t].fh = L->panes[st_].fh;
     L->panes[ic].parent = spc;                 /* → moves into the old Space key */
 }
+/* apply animation to a named pane only when it exists (passing root = -1 to lyt_anim would affect the entire layout) */
+static void anim_pane(Layout *L, const LAnim *A, const char *name) {
+    int p = find_ci(L, name);
+    if (p >= 0) lyt_anim(L, A, p, -1);
+}
 static void cji_space_pressed(Layout *L, const LAnim *A) {   /* after the key's own animation */
     int r = find_ci(L, CJI_SPACE[2]), t = find_ci(L, "T_key_11");
-    lyt_anim(L, A, find_ci(L, "N_key_11"), -1);              /* the picture shared by the three parts */
+    anim_pane(L, A, "N_key_11");                             /* the picture shared by the three parts */
     for (int i = 0; i < 2; i++) { int p = find_ci(L, CJI_SPACE[i]); if (p >= 0 && r >= 0) memcpy(L->panes[p].vc, L->panes[r].vc, sizeof L->panes[p].vc); }
     if (t < 0) return;
     float x = L->panes[t].tx, y = L->panes[t].ty;
@@ -1140,7 +1169,7 @@ static void prepare_keytop(void) {
         lyt_set_vis(L, "P_key_BspJPicon", 0);
         lyt_set_vis(L, "T_key_BspJP", 0);
         static u16 pg[12];
-        char b[12];
+        char b[24];
         snprintf(b, sizeof b, "%d/%d", page - page_first() + 1, page_end() - page_first());
         lyt_set_text(L, "T_page", pg, u8_to_u16(b, pg, 12));
     } else if (kt == KT_PHONE) {   /* as the stock US / European board; [EN] (word prediction) stays greyed, we have none */
@@ -1197,20 +1226,20 @@ static void prepare_keytop(void) {
     bool composing = run_len || (ime_composing && ime_composing(&ime));
     if (!st.multiline && ent >= 0 && (!composing || kt == KT_PHONE)) lyt_anim(L, &A_key_in, ent, -1);
     if (kt == KT_QWERTY) {
-        lyt_anim(L, &A_key_tog, find_ci(L, im == IM_EN ? "N_romanKey_00" : "N_romanKey_01"), -1);
-        if (caps) lyt_anim(L, &A_key_tog, find_ci(L, "N_Key_Cps"), -1);
-        if (shift) lyt_anim(L, &A_key_tog, find_ci(L, "N_Key_Sft"), -1);
-    } else if (kt == KT_GRID && !page_has_case(page)) lyt_anim(L, &A_key_in, find_ci(L, "N_key_Cps"), -1); /* stock: greyed */
-    else if (kt == KT_GRID && (caps || shift)) lyt_anim(L, &A_key_tog, find_ci(L, "N_key_Cps"), -1);
+        anim_pane(L, &A_key_tog, im == IM_EN ? "N_romanKey_00" : "N_romanKey_01");
+        if (caps) anim_pane(L, &A_key_tog, "N_Key_Cps");
+        if (shift) anim_pane(L, &A_key_tog, "N_Key_Sft");
+    } else if (kt == KT_GRID && !page_has_case(page)) anim_pane(L, &A_key_in, "N_key_Cps"); /* stock: greyed */
+    else if (kt == KT_GRID && (caps || shift)) anim_pane(L, &A_key_tog, "N_key_Cps");
     else if (kt == KT_PHONE) {
-        lyt_anim(L, &A_key_tog, find_ci(L, mt_num ? "N_keyUSEU_L02" : "N_keyUSEU_L01"), -1);
-        if (caps) lyt_anim(L, &A_key_tog, find_ci(L, "N_key_Cps"), -1);
-        if (mt_num) lyt_anim(L, &A_key_in, find_ci(L, "N_key_09"), -1);
-        lyt_anim(L, &A_key_in, find_ci(L, "N_key_Dic"), -1);
-        if (!run_len) lyt_anim(L, &A_key_in, find_ci(L, "N_key_Ret"), -1);
+        anim_pane(L, &A_key_tog, mt_num ? "N_keyUSEU_L02" : "N_keyUSEU_L01");
+        if (caps) anim_pane(L, &A_key_tog, "N_key_Cps");
+        if (mt_num) anim_pane(L, &A_key_in, "N_key_09");
+        anim_pane(L, &A_key_in, "N_key_Dic");
+        if (!run_len) anim_pane(L, &A_key_in, "N_key_Ret");
     }
-    else if (kt == KT_CELL) lyt_anim(L, &A_key_tog, find_ci(L, im == IM_EN ? "N_key_L02" : "N_key_L01"), -1);
-    else if (kt == KT_50ON && shift) lyt_anim(L, &A_key_tog, find_ci(L, "N_key_hira"), -1);
+    else if (kt == KT_CELL) anim_pane(L, &A_key_tog, im == IM_EN ? "N_key_L02" : "N_key_L01");
+    else if (kt == KT_50ON && shift) anim_pane(L, &A_key_tog, "N_key_hira");
     if (pressed_lyt == L && pressed_pane >= 0) {
         anim_pressed(L, &A_key_sel, pressed_pane);
         if (kt == KT_CELL && im == IM_KO_CJI && !strcasecmp(L->panes[pressed_pane].name, "N_key_11")) cji_space_pressed(L, &A_key_sel);
@@ -1249,9 +1278,9 @@ static void prepare_common(void) {
     lyt_update(&L_mode);
     char tn[16];
     snprintf(tn, sizeof tn, "P_ktpMode_%02d", tabs4 ? tab & 3 : sym_tab);
-    lyt_anim(&L_mode, &A_mode, find_ci(&L_mode, tn), -1);
+    anim_pane(&L_mode, &A_mode, tn);
     if (tabs4 && st.type == SWKBD_TYPE_QWERTY)   /* stock: only the first tab then */
-        for (int i = 1; i < 4; i++) { snprintf(tn, sizeof tn, "P_ktpMode_%02d", i); lyt_anim(&L_mode, &A_mode_in, find_ci(&L_mode, tn), -1); }
+        for (int i = 1; i < 4; i++) { snprintf(tn, sizeof tn, "P_ktpMode_%02d", i); anim_pane(&L_mode, &A_mode_in, tn); }
     lyt_reset(&L_btn);
     if (pressed_lyt == &L_btn && pressed_pane >= 0) lyt_anim(&L_btn, &A_btn, pressed_pane, -1);
     lyt_update(&L_btn);   /* after: the pressed button also moves down by 1 px */
@@ -1269,7 +1298,11 @@ static void prepare_common(void) {
     if (have_trans) {
         lyt_reset(&L_trans);
         lyt_update(&L_trans);
-        if (!ncand) { lyt_anim(&L_trans, &A_trans_in, lyt_find(&L_trans, "P_transL"), -1); lyt_anim(&L_trans, &A_trans_in, lyt_find(&L_trans, "P_transR"), -1); }
+        /* Single page (or no candidates): both arrows stay greyed and disabled. Multiple pages: both stay lit and wrap. */
+        if (!cand_multi) {
+            anim_pane(&L_trans, &A_trans_in, "P_transL");
+            anim_pane(&L_trans, &A_trans_in, "P_transR");
+        }
         for (int i = 0; i < 12; i++) { char n[20]; snprintf(n, sizeof n, "T_transArea_%02d", i); lyt_set_vis(&L_trans, n, 0); }
         /* prediction on: the stock tab is green with a white icon (its bclan only has the orange touch
          * state, so the colours are set here: those of the lit tabs in Keytop_*_s1t0) */
@@ -1353,8 +1386,8 @@ static void draw_boxed_text(void) {
     bool secret = st.password_mode != SWKBD_PASSWORD_NONE;
     static const u16 dot = 0x2022;
     for (size_t i = 0; i < text_len && i < (size_t)b->n; i++) {
-        size_t n = text[i] >= 0xD800 && text[i] <= 0xDBFF && i + 1 < text_len ? 2 : 1;
-        bool hide = secret && !(st.password_mode == SWKBD_PASSWORD_HIDE_DELAY && i + 1 == cursor && !pn);
+        size_t n = u16_after(text, text_len, i);
+        bool hide = secret && !(st.password_mode == SWKBD_PASSWORD_HIDE_DELAY && i + n == cursor && !pn);
         const u16 *c = hide ? &dot : &text[i];
         if (hide) n = 1;
         float w = text_cb(0, 0, fw, fh, c, n, 0, true);
@@ -1417,11 +1450,13 @@ static void draw_text_area(void) {
     int nl = 0;
     ls[nl++] = 0;
     float x = 0;
-    for (size_t i = 0; i < dn && nl < 255; i++) {
-        if (disp[i] == '\n') { ls[nl++] = i + 1; x = 0; continue; }
-        float w = text_cb(0, 0, fw, fh, &disp[i], 1, 0, true);
+    for (size_t i = 0; i < dn && nl < 255; ) {
+        if (disp[i] == '\n') { ls[nl++] = i + 1; x = 0; i++; continue; }
+        size_t step = u16_after(disp, dn, i);
+        float w = text_cb(0, 0, fw, fh, &disp[i], step, 0, true);
         if (x + w > W) { ls[nl++] = i; x = 0; }
         x += w;
+        i += step;
     }
     int cl = 0;
     for (int l = 0; l < nl; l++) if (ls[l] <= cur_at) cl = l;
@@ -1439,18 +1474,20 @@ static void draw_text_area(void) {
         float y = top0 + (l - first) * LINE_H;
         if (cur_at == a) { cx = X0; cy = y; }
         float xx = X0;
-        for (size_t i = a; i < b; i++) {
-            if (disp[i] == '\n') continue;
+        for (size_t i = a; i < b; ) {
+            if (disp[i] == '\n') { i++; continue; }
+            size_t step = u16_after(disp, b, i);
             bool inpre = i + run_len >= pre_at && i < pre_at + pn;
-            float w = text_cb(xx, y, fw, fh, &disp[i], 1, ink, false);
+            float w = text_cb(xx, y, fw, fh, &disp[i], step, ink, false);
             if (inpre) {
                 lyt_begin();
                 lyt_draw_quad(xx, y + fh - 1, xx + w, y + fh, C2D_Color32(255, 78, 25, 170));   /* stock: two rows, the lower one denser */
                 lyt_draw_quad(xx, y + fh, xx + w, y + fh + 1, C2D_Color32(255, 78, 25, 200));
                 lyt_end();
             }
-            if (i + 1 == cur_at) { cx = xx + w; cy = y; }
+            if (i + step == cur_at) { cx = xx + w; cy = y; }
             xx += w;
+            i += step;
         }
     }
     if (ui_cursor_shown(ui_tick, hint)) {
@@ -1474,7 +1511,10 @@ static float cand_x0(void) {
 static int lb_seq[IM_COUNT + 1], lb_n;
 /* button label; falls back to Latin when the console's fonts lack a glyph (e.g. hanzi on a KOR unit) */
 static size_t lang_label(int i, u16 *t, size_t cap) {
-    static const char *const alt[IM_COUNT] = {[IM_ZH_PY] = "PY", [IM_ZH_ZY] = "ZY", [IM_ZH_CJ] = "CJ", [IM_JA] = "JA", [IM_RU] = "RU"};
+    static const char *const alt[IM_COUNT] = {
+        [IM_KO] = "KO", [IM_KO_CJI] = "CJI", [IM_JA] = "JA", [IM_JA_KATA] = "KA", [IM_JA_50] = "50",
+        [IM_JA_CELL] = "JA12", [IM_ZH_PY] = "PY", [IM_ZH_ZY] = "ZY", [IM_ZH_CJ] = "CJ", [IM_RU] = "RU", [IM_EU] = "EU",
+    };
     size_t n = u8_to_u16(IMS[i].tab, t, cap);
     for (size_t k = 0; k < n; k++) {
         if (alt[i] && font_for(t[k]) == F_SYS && !sys_has(t[k])) return u8_to_u16(alt[i], t, cap);
@@ -1537,18 +1577,46 @@ static int lang_bar_hit(int px, int py) {
     return -1;
 }
 
-static void draw_candidates(void) {
-    if (!have_trans || !ncand) return;
+static size_t cand_fit(size_t first, void *arg) {
+    (void)arg;
+    if (!have_trans || first >= ncand) return 0;
     float x = cand_x0(), a, end;
     lang_bar_span(&a, &end);   /* stop before the page arrows */
-    u32 col = C2D_Color32(255, 255, 255, 255);
-    for (size_t i = cand_first; i < ncand; i++) {
+    size_t i = first;
+    for (; i < ncand; i++) {
+        if (i > first && x + cand_w[i] > end) break;
+        x += cand_w[i] + 10;
+    }
+    return i - first;
+}
+static void cand_measure(void) {
+    if (ncand > IME_CAND_MAX) ncand = IME_CAND_MAX;
+    for (size_t i = 0; i < ncand; i++) {
         u16 b[64];
         size_t n = ime_cand_get(&cands, i, b, 64);
-        float w = text_cb(0, 0, 15, 18, b, n, 0, true);
-        if (x + w > end) break;
+        cand_w[i] = text_cb(0, 0, 15, 18, b, n, 0, true);
+    }
+    cand_multi = have_trans && ui_cand_multipage(ncand, cand_fit, NULL);
+}
+static bool pane_hit(const Layout *L, const char *bname, const char *pname, int px, int py) {
+    int i = find_ci(L, bname);
+    if (i < 0 || !L->gvis[i]) i = lyt_find(L, pname);
+    if (i < 0 || !L->gvis[i]) return false;
+    float x0, y0, x1, y1;
+    lyt_rect(L, i, &x0, &y0, &x1, &y1);
+    return px >= x0 && px < x1 && py >= y0 && py < y1;
+}
+
+static void draw_candidates(void) {
+    if (!have_trans || !ncand) return;
+    float x = cand_x0();
+    u32 col = C2D_Color32(255, 255, 255, 255);
+    size_t nshow = cand_fit(cand_first, NULL);
+    for (size_t i = cand_first; i < cand_first + nshow; i++) {
+        u16 b[64];
+        size_t n = ime_cand_get(&cands, i, b, 64);
         text_cb(x, 60, 15, 18, b, n, col, false);
-        x += w + 10;
+        x += cand_w[i] + 10;
     }
 }
 
@@ -1742,13 +1810,14 @@ static void type_direct(u16 c) {
     refresh_cands();
 }
 
-static bool button_submits(int b) { return st.button_submits_text[b] || b == nbuttons - 1; }
+static bool button_submits(int b) { return st.button_submits_text[ui_button_slot(nbuttons, b)]; }
 static void press_button(int b) {
     flush_ime();
     bool submits = button_submits(b);
     if (submits) {
         if (!validate()) { snd_play(SND_ERROR); return; }
         int cb = (st.filter_flags & SWKBD_FILTER_CALLBACK) ? run_callback() : SWKBD_CALLBACK_OK;
+        if (cancelled) return;
         if (cb == SWKBD_CALLBACK_CONTINUE) { snd_play(SND_ERROR); return; }
         if (cb == SWKBD_CALLBACK_CLOSE) { snd_play(SND_ERROR); banned = true; return; }   /* the main loop shows its message, then closes */
     }
@@ -1844,15 +1913,24 @@ static bool handle_key(const char *s) {
         return true;
     }
     if (!strcasecmp(s, "key_Spc")) {
-        if (!ncand && ext_ok() && ime_candidates && !cell_kata() && (ime.reading_len || ime.romaji_len)) ncand = ime_candidates(&ime, &cands);
+        if (!ncand && ext_ok() && ime_candidates && !cell_kata() && (ime.reading_len || ime.romaji_len)) {
+            cand_first = 0;
+            cand_multi = false;
+            ncand = ime_candidates(&ime, &cands);
+            if (ncand) cand_measure();
+        }
         if (ncand && ime_cand_select) { key_snd(SND_CONVERT); ime_cand_select(&ime, &cands, 0); take_commit(); refresh_cands(); return true; }
         key_snd(SND_KEY);
-        if (im == IM_KO_CJI) { type_code(' '); build_keys(); return true; }  /* Samsung: 1st space ends the syllable */
+        if (kind == KT_CELL && im == IM_KO_CJI) { type_code(' '); build_keys(); return true; }  /* Samsung: 1st space ends the syllable */
+        if (im == IM_EU && !sym_tab && ime.dead) { type_code(' '); return true; }               /* dead key + Space = literal mark */
         bool ja = im == IM_JA || im == IM_JA_50 || im == IM_JA_CELL || im == IM_JA_KATA;
-        type_direct(ja && kind != KT_QWERTY && kind != KT_GRID ? 0x3000 : ' ');
+        type_direct(ja && !sym_tab && kind != KT_QWERTY ? 0x3000 : ' ');
         return true;
     }
-    if (!strcasecmp(s, "key_Cps")) { key_snd(caps ? SND_TOGGLE_OFF : SND_TOGGLE_ON); caps = !caps; shift = 0; build_keys(); return true; }
+    if (!strcasecmp(s, "key_Cps")) {
+        if (kind == KT_GRID && !page_has_case(page)) return true;   /* greyed on symbol pages without case */
+        key_snd(caps ? SND_TOGGLE_OFF : SND_TOGGLE_ON); caps = !caps; shift = 0; build_keys(); return true;
+    }
     if (!strcasecmp(s, "key_Sft")) { key_snd(shift ? SND_TOGGLE_OFF : SND_TOGGLE_ON); shift = !shift; build_keys(); return true; }
     if (!strcasecmp(s, "romanKey_00")) { key_snd(SND_TAB); if (im != IM_EN) set_im(IM_EN); reload(); return true; }
     if (!strcasecmp(s, "romanKey_01") || !strcasecmp(s, "romanKey_02")) { key_snd(SND_TAB); next_lang_on_key(); reload(); return true; }
@@ -1872,7 +1950,7 @@ static bool handle_key(const char *s) {
     }
     if (!strcasecmp(s, "key_Ret")) { key_snd(SND_KEY); if (ext_ok()) { imefull_key(&ime, IME_KEY_NEXT, take_commit); take_commit(); refresh_cands(); } return true; }
     if (!strncasecmp(s, "key_etc", 7)) {
-        u16 c = st.numpad_keys[s[8] == '2' ? 1 : 0];
+        u16 c = st.numpad_keys[s[7] && s[8] == '2' ? 1 : 0];
         if (c) { key_snd(SND_KEY); type_direct(c); }
         return true;
     }
@@ -1899,8 +1977,10 @@ static int poll_apt_signal(void) {
         for (int t = 0; t < 36000; t++) {   /* <= 1 h, then carry on regardless */
             if (svcWaitSynchronization(sig_event, 100000000LL) != 0) continue;
             APT_Signal s2 = APTSIGNAL_NONE;
-            if (R_SUCCEEDED(APT_InquireNotification(APPID_SOFTWARE_KEYBOARD, &s2)) &&
-                (s2 == APTSIGNAL_SLEEP_WAKEUP || s2 == APTSIGNAL_SLEEP_CANCEL)) break;
+            if (R_SUCCEEDED(APT_InquireNotification(APPID_SOFTWARE_KEYBOARD, &s2))) {
+                if (s2 == APTSIGNAL_SLEEP_WAKEUP || s2 == APTSIGNAL_SLEEP_CANCEL) break;
+                if (s2 == APTSIGNAL_SHUTDOWN || s2 == APTSIGNAL_ORDERTOCLOSE) { set_result(SWKBD_POWERPRESSED); return 1; }
+            }
         }
     }
     /* system shutdown / order to close: return at once (as "power pressed") instead of being killed */
@@ -2235,8 +2315,8 @@ int main(void) {
             down = held = 0;
         }
 
-        { static int fc; ++fc;
 #ifdef UKBD_DEBUGLOG
+        { static int fc; ++fc;
           static int autoseq = -1;
           if (autoseq < 0) { FILE *af = fopen("sdmc:/ukbd_autoseq", "r"); autoseq = af != NULL; if (af) fclose(af); }
           if (autoseq && fc > 20 && (fc % 20) == 0 && fc < 20 * 14) {
@@ -2245,8 +2325,8 @@ int main(void) {
               reload();
               dbg("autoseq: now im=%d kind=%d", im, cur_kind());
           }
-#endif
         }
+#endif
         if (down & KEY_TOUCH) {
             int bi;
             dbg("touch %d,%d", tp.px, tp.py);
@@ -2278,10 +2358,11 @@ int main(void) {
                 const char *bn = kt == KT_PHONE ? phone_pane(L_key.panes[bi].name) : L_key.panes[bi].name;
                 if (bn && kt == KT_PHONE && !strncasecmp(bn, "B_keyUSEU_L", 11))   /* a modified title has both areas over the whole column */
                     bn = tp.py < 134 ? "B_keyUSEU_L01" : "B_keyUSEU_L02";
+                if (bn && kt == KT_GRID && !page_has_case(page) && !strcasecmp(bn, "B_key_Cps")) bn = NULL;
                 snprintf(np, sizeof np, "N_%s", bn ? bn + 2 : "");
                 pressed_lyt = &L_key;
                 if (cur_kind() == KT_CELL && im == IM_KO_CJI && !strcasecmp(np, "N_key_Ret")) strcpy(np, "N_key_11");   /* wide Space */
-                pressed_pane = find_ci(&L_key, np);
+                pressed_pane = bn ? find_ci(&L_key, np) : -1;
                 if (cji_digit_key(L_key.panes[bi].name) >= 0) {   /* decided on release / after CJI_LONG_MS */
                     key_snd(SND_KEY);                              /* feedback now, not at release */
                     snprintf(lp_name, sizeof lp_name, "%s", L_key.panes[bi].name);
@@ -2299,14 +2380,15 @@ int main(void) {
             } else if ((bi = lang_bar_hit(tp.px, tp.py)) >= 0) {
                 dbg("lang bar -> %s", IMS[bi].id);
                 if (bi != im) { key_snd(SND_TAB); set_im(bi); reload(); }
-            } else if (have_trans && ncand && tp.py >= 58 && tp.py < 80) {
-                float x = cand_x0(), a, end;
-                lang_bar_span(&a, &end);
-                for (size_t i = cand_first; i < ncand; i++) {
-                    u16 b[64];
-                    size_t n = ime_cand_get(&cands, i, b, 64);
-                    float w = text_cb(0, 0, 15, 18, b, n, 0, true);
-                    if (x + w > end) break;
+            } else if (have_trans && ncand && st.type != SWKBD_TYPE_NUMPAD && !sym_tab && pane_hit(&L_trans, "B_transL", "P_transL", tp.px, tp.py)) {
+                if (cand_multi) { key_snd(SND_TAB); cand_first = ui_cand_page(cand_first, ncand, -1, cand_fit, NULL); }
+            } else if (have_trans && ncand && st.type != SWKBD_TYPE_NUMPAD && !sym_tab && pane_hit(&L_trans, "B_transR", "P_transR", tp.px, tp.py)) {
+                if (cand_multi) { key_snd(SND_TAB); cand_first = ui_cand_page(cand_first, ncand, 1, cand_fit, NULL); }
+            } else if (have_trans && ncand && st.type != SWKBD_TYPE_NUMPAD && !sym_tab && tp.py >= 58 && tp.py < 80) {
+                float x = cand_x0();
+                size_t nshow = cand_fit(cand_first, NULL);
+                for (size_t i = cand_first; i < cand_first + nshow; i++) {
+                    float w = cand_w[i];
                     if (tp.px >= x - 5 && tp.px < x + w + 5) { snd_play(SND_CANDIDATE); ime_cand_select(&ime, &cands, i); take_commit(); refresh_cands(); break; }
                     x += w + 10;
                 }
@@ -2344,17 +2426,14 @@ int main(void) {
             snd_up = SND_COUNT;
         }
 
-        if (st.type != SWKBD_TYPE_NUMPAD) {
-            if (down & (KEY_R | KEY_L)) snd_play(SND_TAB);
-            if (down & (KEY_R | KEY_L)) {
-                int d = down & KEY_R ? 1 : -1;
-                if (tab == TAB_PHONE) handle_key(mt_num ? "keyUSEU_L01" : "keyUSEU_L02");
-                else if (sym_tab) { page_step(d); build_keys(); }
-                else { cycle_lang(d); reload(); }
-            }
+        if (st.type != SWKBD_TYPE_NUMPAD && (down & (KEY_R | KEY_L))) {
+            int d = down & KEY_R ? 1 : -1;
+            if (tab == TAB_PHONE) handle_key(mt_num ? "keyUSEU_L01" : "keyUSEU_L02");
+            else if (sym_tab) { snd_play(SND_TAB); page_step(d); build_keys(); }
+            else { snd_play(SND_TAB); cycle_lang(d); reload(); }
         }
         if (down & (KEY_B | KEY_DLEFT | KEY_DRIGHT)) punct_i = -1;   /* the mark is gone or no longer before the cursor */
-        if (down & KEY_B) { snd_play(SND_BACKSPACE); do_backspace(); }
+        if (down & KEY_B) { snd_play(SND_BACKSPACE); do_backspace(); if (cur_kind() == KT_CELL) build_keys(); }
         if ((down & KEY_Y) && st.type != SWKBD_TYPE_NUMPAD) handle_key("key_Spc");   /* the numpad has no Space */
         if (down & (KEY_DLEFT | KEY_DRIGHT)) snd_play(SND_CURSOR);
         if (down & KEY_DLEFT) { flush_ime(); refresh_cands(); cursor -= u16_before(text, cursor); }
@@ -2363,9 +2442,9 @@ int main(void) {
         if ((down & KEY_SELECT) && nbuttons > 1) press_button(0);
 
         /* re-evaluate layout states only when something visible changed (animations are costly) */
-        static int last_sig[12] = {-9};
-        int sig[12] = {im, im_lang, caps, shift, tab | mt_num << 4, page, kt, pressed_pane, pressed_lyt == &L_btn, (int)ncand, pred_on,
-                       run_len || (ime_composing && ime_composing(&ime))};
+        static int last_sig[15] = {-9};
+        int sig[15] = {im, im_lang, caps, shift, tab | mt_num << 4, page, kt, pressed_pane, pressed_lyt == &L_btn, (int)ncand, (int)cand_first, cand_multi, pred_on,
+                       run_len || (ime_composing && ime_composing(&ime)), boxed ? (int)text_len : 0};
         if (relayout || memcmp(sig, last_sig, sizeof sig)) {   /* L and R in one frame: same sig, but a reloaded board */
             relayout = false;
             memcpy(last_sig, sig, sizeof sig);

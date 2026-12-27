@@ -2,6 +2,8 @@
 #ifndef UKBD_UILOGIC_H
 #define UKBD_UILOGIC_H
 
+#include <stddef.h>
+
 /* Text cursor, as DecorCursor / DecorCursor_blink of the stock layouts: 1 x 20 px, its right edge at the insertion point and
  * 1 px above the line box; shown for 30 of 62 frames. Not shown while the caller's grey hint text stands in the empty line
  * (eight native stock captures over more than one blink). */
@@ -51,6 +53,48 @@ static inline float ui_box_y(const UiBoxes *b, int i) { return b->y0 + 24.0f * b
 static inline float ui_box_cursor(const UiBoxes *b, int at, float reading_w) {
     if (reading_w > 0) return ui_box_x(b, at >= b->n ? b->n - 1 : at) + ui_round(reading_w) - 2;
     return at >= b->n ? ui_box_x(b, b->n - 1) + b->pitch - 2 : ui_box_x(b, at);
+}
+
+/* SwkbdState.button_text[] / button_submits_text[] are indexed by SwkbdButton (0 = left, 1 = middle, 2 = right/confirm),
+ * not 0..nbuttons-1: a 1-button dialog uses slot 2 and a 2-button dialog uses slots 0 and 2. */
+static inline int ui_button_slot(int nbuttons, int b) {
+    if (nbuttons <= 1) return 2;
+    if (nbuttons == 2) return b == 0 ? 0 : 2;
+    return b < 0 ? 0 : b > 2 ? 2 : b;
+}
+
+/* Candidate strip paging: fit(first, arg) returns how many candidates fit on a page starting at `first`
+ * (0 is treated as 1 so an extra-wide candidate is still shown and never stalls paging).
+ * ui_cand_multipage() is non-zero only when more than one page exists (single page keeps both arrows greyed/disabled).
+ * When multiple pages exist, ui_cand_page() steps by whole pages and wraps at both ends. */
+typedef size_t (*UiCandFit)(size_t first, void *arg);
+static inline size_t ui_cand_step(size_t first, size_t count, UiCandFit fit, void *arg) {
+    if (first >= count) return 0;
+    size_t n = fit(first, arg);
+    if (!n) n = 1;
+    return first + n < count ? n : count - first;
+}
+static inline int ui_cand_multipage(size_t count, UiCandFit fit, void *arg) {
+    return count > 0 && ui_cand_step(0, count, fit, arg) < count;
+}
+static inline size_t ui_cand_page(size_t first, size_t count, int step, UiCandFit fit, void *arg) {
+    if (!count) return 0;
+    if (first >= count) first = 0;
+    if (step == 0) return first;
+    if (!ui_cand_multipage(count, fit, arg)) return 0;
+    if (step > 0) {
+        size_t n = ui_cand_step(first, count, fit, arg);
+        return first + n < count ? first + n : 0;   /* last page wraps to first */
+    }
+    /* step < 0: previous page; from page 0 wraps to the last page */
+    size_t target = first == 0 ? count : first;
+    size_t s = 0;
+    while (s < target) {
+        size_t n = ui_cand_step(s, count, fit, arg);
+        if (s + n >= target) return s;
+        s += n;
+    }
+    return 0;
 }
 
 #endif
