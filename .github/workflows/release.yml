@@ -76,7 +76,7 @@ jobs:
             --version "${{ steps.ver.outputs.version }}" \
             --dict ime/dict/out \
             --dict-sources ime/dict/sources
-          (cd dist && sha256sum "multilingual-keyboard-3ds-v${{ steps.ver.outputs.version }}.zip" ukbd-settings.cia > SHA256SUMS.txt)
+          (cd dist && sha256sum "multilingual-keyboard-3ds-v${{ steps.ver.outputs.version }}.zip" ukbd-settings.cia ukbd-settings.3dsx > SHA256SUMS.txt)
           ls -lh dist/
 
       - name: Upload build artifact
@@ -86,8 +86,31 @@ jobs:
           path: |
             dist/multilingual-keyboard-3ds-v${{ steps.ver.outputs.version }}.zip
             dist/ukbd-settings.cia
+            dist/ukbd-settings.3dsx
             dist/SHA256SUMS.txt
           if-no-files-found: error
+
+      - name: Clean old release for same tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          token, repo, tag = os.environ["GH_TOKEN"], os.environ["REPO"], os.environ["TAG"]
+          hdr = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+          req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases?per_page=30", headers=hdr)
+          with urllib.request.urlopen(req) as r:
+              rels = json.loads(r.read())
+          for rel in rels:
+              # Remove any existing release for this tag or untagged draft with the same name
+              if rel.get("tag_name") == tag or (rel.get("draft") and rel.get("name") == tag):
+                  print("Deleting old release:", rel["id"], rel.get("tag_name"), rel.get("name"))
+                  dreq = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/{rel['id']}", headers=hdr, method="DELETE")
+                  urllib.request.urlopen(dreq).read()
+          PY
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -97,4 +120,5 @@ jobs:
           files: |
             dist/multilingual-keyboard-3ds-v${{ steps.ver.outputs.version }}.zip
             dist/ukbd-settings.cia
+            dist/ukbd-settings.3dsx
             dist/SHA256SUMS.txt

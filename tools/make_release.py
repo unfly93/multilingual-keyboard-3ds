@@ -38,12 +38,6 @@ def main() -> int:
         (d / "exheader.bin").write_bytes(mk.exheader(r, infos, bss))
     base = sd / "3ds" / "ukbd"
     base.mkdir(parents=True)
-    shutil.copy(ROOT / "settings" / "ukbd-settings.3dsx", sd / "3ds" / "ukbd-settings.3dsx")
-    cia = ROOT / "settings" / "ukbd-settings.cia"
-    if cia.exists():
-        (sd / "cias").mkdir(parents=True, exist_ok=True)
-        shutil.copy(cia, sd / "cias" / "ukbd-settings.cia")
-        shutil.copy(cia, ROOT / "dist" / "ukbd-settings.cia")
     for f in ("LICENSE", "THIRD_PARTY.md"):
         shutil.copy(ROOT / f, base / (f if "." in f else f + ".txt"))
     if a.dict:
@@ -54,6 +48,10 @@ def main() -> int:
         for name, src in NOTICES.items():
             shutil.copy(a.dict_sources / src, out / name)
         shutil.copy(ROOT / "ime" / "DICTIONARIES.md", out / "README.md")
+    shutil.copy(ROOT / "settings" / "ukbd-settings.3dsx", ROOT / "dist" / "ukbd-settings.3dsx")
+    cia = ROOT / "settings" / "ukbd-settings.cia"
+    if cia.exists():
+        shutil.copy(cia, ROOT / "dist" / "ukbd-settings.cia")
     zp = ROOT / "dist" / f"multilingual-keyboard-3ds-v{a.version}.zip"
     with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for f in sorted(p for p in sd.rglob("*") if p.is_file()):
