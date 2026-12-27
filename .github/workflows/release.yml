@@ -25,10 +25,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install host tools
+      - name: Install host and CIA tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends gcc libc6-dev python3 ca-certificates
+          apt-get install -y --no-install-recommends gcc libc6-dev python3 ca-certificates curl unzip
+          curl -fsSL -o /tmp/makerom.zip https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip
+          unzip -o /tmp/makerom.zip -d /usr/local/bin && chmod +x /usr/local/bin/makerom
+          curl -fsSL -o /tmp/bannertool.zip https://github.com/Epicpkmn11/bannertool/releases/download/v1.2.2/bannertool.zip
+          unzip -o -j /tmp/bannertool.zip linux-x86_64/bannertool -d /usr/local/bin && chmod +x /usr/local/bin/bannertool
 
       - name: Resolve version
         id: ver
@@ -55,10 +59,10 @@ jobs:
           make -C tests/host_snd
           make -C tests/host
 
-      - name: Build 3DS applet and settings
+      - name: Build 3DS applet and settings (.3dsx + .cia)
         run: |
           make -C applet
-          make -C settings
+          make -C settings cia
 
       - name: Fetch, build, and test dictionaries
         run: |
@@ -72,7 +76,7 @@ jobs:
             --version "${{ steps.ver.outputs.version }}" \
             --dict ime/dict/out \
             --dict-sources ime/dict/sources
-          (cd dist && sha256sum "multilingual-keyboard-3ds-v${{ steps.ver.outputs.version }}.zip" > SHA256SUMS.txt)
+          (cd dist && sha256sum "multilingual-keyboard-3ds-v${{ steps.ver.outputs.version }}.zip" ukbd-settings.cia > SHA256SUMS.txt)
           ls -lh dist/
 
       - name: Upload build artifact
@@ -81,6 +85,7 @@ jobs:
           name: multilingual-keyboard-3ds-v${{ steps.ver.outputs.version }}
           path: |
             dist/multilingual-keyboard-3ds-v${{ steps.ver.outputs.version }}.zip
+            dist/ukbd-settings.cia
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -91,4 +96,5 @@ jobs:
           generate_release_notes: true
           files: |
             dist/multilingual-keyboard-3ds-v${{ steps.ver.outputs.version }}.zip
+            dist/ukbd-settings.cia
             dist/SHA256SUMS.txt

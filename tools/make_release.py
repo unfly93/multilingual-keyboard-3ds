@@ -39,6 +39,11 @@ def main() -> int:
     base = sd / "3ds" / "ukbd"
     base.mkdir(parents=True)
     shutil.copy(ROOT / "settings" / "ukbd-settings.3dsx", sd / "3ds" / "ukbd-settings.3dsx")
+    cia = ROOT / "settings" / "ukbd-settings.cia"
+    if cia.exists():
+        (sd / "cias").mkdir(parents=True, exist_ok=True)
+        shutil.copy(cia, sd / "cias" / "ukbd-settings.cia")
+        shutil.copy(cia, ROOT / "dist" / "ukbd-settings.cia")
     for f in ("LICENSE", "THIRD_PARTY.md"):
         shutil.copy(ROOT / f, base / (f if "." in f else f + ".txt"))
     if a.dict:
